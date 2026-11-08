@@ -3,3 +3,5 @@ Thumbs.db
 __pycache__/
 *.tmp
 scripts/.progresso_generi.json
+lista.py
+AVVIA_LISTA.bat

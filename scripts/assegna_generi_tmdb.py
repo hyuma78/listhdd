@@ -1074,7 +1074,7 @@ def modifica_film_classificato(gruppi, schede, prog, salva):
             _registra_storico(prog, g, schede)
             for copia in g["copie"]:
                 nuova = dict(schede.get(copia["key"], {}))
-                nuova.update({"year": g["anno"] or nuova.get("year"), "genres": nuovi, "source": "Manuale"})
+                nuova.update({"year": g["anno"] or nuova.get("year"), "genres": nuovi})
                 nuova.pop("review", None)
                 schede[copia["key"]] = nuova
             if g["id"] in prog["saltati"]:

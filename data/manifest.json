@@ -23,7 +23,7 @@
     },
     {
       "nome": "Nami",
-      "file": "Nami.json"
+      "file": "nami.json"
     },
     {
       "nome": "NASWare",
@@ -31,11 +31,11 @@
     },
     {
       "nome": "Rufy",
-      "file": "Rufy.json"
+      "file": "rufy.json"
     },
     {
       "nome": "Sanji",
-      "file": "Sanji.json"
+      "file": "sanji.json"
     },
     {
       "nome": "Seagate0FM",
@@ -67,7 +67,7 @@
     },
     {
       "nome": "usopp",
-      "file": "usopp.json"
+      "file": "Usopp.json"
     },
     {
       "nome": "WD659",
@@ -79,7 +79,7 @@
     },
     {
       "nome": "Zoro",
-      "file": "Zoro.json"
+      "file": "zoro.json"
     }
   ]
 }
