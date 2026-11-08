@@ -142,6 +142,7 @@
   function inferYear(filename, path, category){
     const find = text => {
       const matches=[...String(text).matchAll(/(?:^|[^A-Za-z0-9])(19[0-9]{2}|20[0-2][0-9])(?=$|[^A-Za-z0-9])/g)];
+      const plausible=matches.map(m=>Number(m[1])).filter(y=>y>=1900&&y<=CURRENT_YEAR);
       return plausible.length?plausible[0]:null;
     };
     const own=find(filename);
