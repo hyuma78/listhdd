@@ -86,7 +86,15 @@
   const fileKey = f => f.disk+'::'+f.path;
   const fileCategory = path => {
     const s = normalize(path);
-    if(/\b(anime|animazione|cartoni|naruto|one piece|bleach)\b/.test(s))return 'Anime e cartoni';
+    const parts = String(path).replace(/\//g,'\\').split('\\').filter(Boolean);
+    if(parts[0]&&/^[A-Za-z]:$/.test(parts[0]))parts.shift();
+    const root = normalize(parts[0]||'');
+    if(root==='anime'||root==='cartoni animati'){
+      const type=classifyAnimationPath(path);
+      if(type==='series')return root==='anime'?'Serie anime':'Serie cartoni';
+      if(type==='film')return 'Film';
+      return 'Animazione da verificare';
+    }
     if(/\b(serie tv|serie|series|stagione|season)\b/.test(s) || /\bs\d{1,2}e\d{1,3}\b/i.test(path))return 'Serie TV';
     if(/\b(documentari|documentary|documentario|documentaries)\b/.test(s))return 'Documentari';
     if(/\b(film|cinema|movies|movie)\b/.test(s)||/\b(horror thriller|horror thiller|sci fi fantasy|fantascienza fantasy)\b/.test(s))return 'Film';
@@ -95,18 +103,45 @@
   /* CLASSIFICAZIONE:INIZIO — la stessa logica è in scripts/assegna_generi_tmdb.py: tenerle allineate. */
   // Extra = cartella che si chiama proprio così (le cartelle "miste" tipo «Film + Extra» NON contano), oppure nome file da extra.
   const EXTRA_DIR = /^(extras?|extra features?|bonus( features| disc| extra)?|special features?|featurettes?|deleted scenes?|scene eliminate|behind the scenes|making of|interviste?|interviews?|contenuti speciali|contenuti extra|extra (contenuti|speciali)|trailers?|backstage|inediti|speciali)( \d+)?$/;
-  const EXTRA_FILE = /\b(trailers?|sample|intervist[ae]|interviews?|featurettes?|making of|behind the scenes|deleted scenes?|scene eliminate|backstage)\b/;
+  const EXTRA_FILE = /\b(trailers?|sample|intervist[ae]|interviews?|featurettes?|making of|behind the scenes|deleted scenes?|scene eliminate|backstage|extras?\s*\d+)\b/;
   const isExtraPath = (name, parts) => parts.slice(0,-1).some(p=>EXTRA_DIR.test(normalize(p))) || EXTRA_FILE.test(normalize(name));
   // Film nella radice del disco (o a una cartella di profondità) senza una cartella "film": serve l'anno nel nome e nessuna traccia di episodi.
-  const EPISODE = /\bs\d{1,3}e\d{1,3}\b|\b\d{1,2}x\d{2,3}\b|\bs\d{1,3}\b|\bstagione\b|\bseason\b/i;
+  const EPISODE = /\bs\d{1,3}(?:[ ._-]*e\d{1,3})?\b|\b\d{1,2}x\d{2,3}\b|\b(?:ep|episode|episodio|e)\.?\s*\d{1,4}\b|\bstagione\b|\bseason\b|\bova[ ._-]*0?\d{1,3}(?!\d)/i;
+  const ANIMATION_SERIES_DIR = /\b(?:s\d{1,3}(?:\s*-\s*s?\d{1,3})?|season\s*\d{1,3}|stagione\s*\d{1,3}|serie\s+(?:completa|tv)|episodi|episodes|\d{2,3}\s*-\s*\d{2,3})\b/i;
+  const ANIMATION_NUMBERED_EPISODE = /(?:^\s*\d{2,3}(?=$|[\s._-])|\bHNK[ ._-]*\d{2,3}\b|\b\d{2,3}(?=$|[\s._-])|\b[A-Za-z][A-Za-z'-]{1,24}\s+\d{2,3}(?=$|[\s._-]))/i;
+  function classifyAnimationPath(path){
+    const parts=String(path).replace(/\//g,'\\').split('\\').filter(Boolean);
+    if(parts[0]&&/^[A-Za-z]:$/.test(parts[0]))parts.shift();
+    const root=normalize(parts[0]||'');
+    if(root!=='anime'&&root!=='cartoni animati')return 'other';
+    // Eccezioni verificate: non sono lungometraggi da inviare alla coda TMDB Film.
+    const whole=normalize(path);
+    if(whole.includes('she and her cat')&&whole.includes('everything flows'))return 'series';
+    if(whole.includes('time bokan')&&/\boav\s*[12]\b/i.test(whole))return 'series';
+    if(whole.includes('lupin iii')&&whole.includes('pilot'))return 'review';
+    if(whole.includes('boruto')&&whole.includes('naruto the movie special'))return 'review';
+    if(parts.length<2)return 'review';
+    const folders=parts.slice(1,-1),name=parts[parts.length-1]||'';
+    const stem=name.replace(/\.[^.]+$/,'');
+    const filmFolder=folders.some(p=>/^(film|films|movie|movies)$/.test(normalize(p)));
+    const seasonFolder=folders.some(p=>ANIMATION_SERIES_DIR.test(p));
+    const mixedMovieFolder=folders.some(p=>ANIMATION_SERIES_DIR.test(p)&&/\b(films?|movies?)\b/i.test(p));
+    if(filmFolder)return 'film';
+    if(EPISODE.test(stem)||/\bpart[ ._-]*\d{1,2}\b/i.test(stem))return 'series';
+    if(/\b(film|movie)\b/i.test(stem))return 'film';
+    if(mixedMovieFolder&&/\b(?:19\d{2}|20[0-2]\d)\b/.test(stem))return 'film';
+    if(seasonFolder)return 'series';
+    if(ANIMATION_NUMBERED_EPISODE.test(stem))return 'series';
+    if(parts.length===2&&/\b(?:19\d{2}|20[0-2]\d)\b/.test(stem))return 'film';
+    return 'review';
+  }
   const isLooseFilm = (name, parts) => parts.length<=2 && !!inferYear(name,'','Altro') && !EPISODE.test(parts.join(' '));
   /* CLASSIFICAZIONE:FINE */
   // I metadati dedotti dal nome del file NON sono una verifica del film.
   // Il genere viene dedotto SOLO da cartelle esplicitamente organizzate per genere.
   function inferYear(filename, path, category){
     const find = text => {
-      const matches=[...String(text).matchAll(/(?:^|[^0-9])(19[0-9]{2}|20[0-2][0-9])(?=$|[^0-9])/g)];
-      const plausible=matches.map(m=>Number(m[1])).filter(y=>y>=1900&&y<=CURRENT_YEAR);
+      const matches=[...String(text).matchAll(/(?:^|[^A-Za-z0-9])(19[0-9]{2}|20[0-2][0-9])(?=$|[^A-Za-z0-9])/g)];
       return plausible.length?plausible[0]:null;
     };
     const own=find(filename);
@@ -170,6 +205,8 @@
     const remote=state.publishedMetadata[f.key];
     const local=state.localMetadata[f.key];
     const selected=validMetadata(local||remote);
+    if(f.animationType&&selected?.kind==='tv')f.category=f.animationType;
+    else if(f.animationType&&selected?.kind==='movie')f.category='Film';
     f.year=selected?selected.year:f.guessedYear;
     f.genres=selected?selected.genres:f.guessedGenres;
     f.metadataSource=selected?selected.source:(f.guessedGenres.length?'Cartella':'Nome file');
@@ -203,10 +240,12 @@
     const ext=(name.match(/\.([^.\\/\s]+)$/)||[])[1]?.toLowerCase()||'—';
     const parts=path.replace(/\//g,'\\').split('\\').filter(Boolean);
     if(parts[0]&&/^[A-Za-z]:$/.test(parts[0]))parts.shift();
+    const animationRoot=normalize(parts[0]||'');
+    const animationType=animationRoot==='anime'?'Serie anime':animationRoot==='cartoni animati'?'Serie cartoni':'';
     let category=fileCategory(path);
     if(category==='Altro'&&isLooseFilm(name,parts))category='Film';
     const guessedYear=inferYear(name,path,category),guessedGenres=inferGenres(path);
-    const f={id:index,disk,name,path,formattedSize:String(raw.dimensione??'—'),size,ext,category,parts,extra:isExtraPath(name,parts),
+    const f={id:index,disk,name,path,formattedSize:String(raw.dimensione??'—'),size,ext,category,animationType,parts,extra:isExtraPath(name,parts),
       key:diskId+'::'+path,guessedYear,guessedGenres,year:guessedYear,genres:guessedGenres,
       quality:inferQuality(name,path),languages:inferLanguages(name),metadataSource:'',
       search:normalize(name+' '+path+' '+disk), nameSearch:normalize(name)};
@@ -471,7 +510,7 @@
   function selectHtml(id,value,options,aria){return `<select class="input-select" id="${id}" aria-label="${aria}">${options.map(([v,label])=>`<option value="${html(v)}" ${v===value?'selected':''}>${html(label)}</option>`).join('')}</select>`;}
   function renderLibrary(page){
     const fav=page==='favorites',list=filterFiles(),visible=list.slice(0,state.pageLimit);
-    const catOpts=[['','Tutte le categorie'],...['Film','Serie TV','Anime e cartoni','Documentari','Altro'].map(v=>[v,v])];
+    const catOpts=[['','Tutte le categorie'],...['Film','Serie TV','Serie anime','Serie cartoni','Animazione da verificare','Documentari','Altro'].map(v=>[v,v])];
     const exts=Array.from(new Set(state.files.map(f=>f.ext))).filter(x=>x!=='—').sort();
     const yearOpts=yearOptions(state.files),extrasCount=state.files.filter(f=>f.extra).length;
     return `<div class="page-head"><div><span class="mini-label">${fav?'I MIEI SEGNALIBRI':'RICERCA NEL MIO ARCHIVIO'}</span><h2>${fav?'I miei preferiti':'Cerca nei miei file'}</h2><p>${fav?'I file che ho contrassegnato con il cuore, salvati in questo browser.':'Cerco per nome, cartella o hard disk.'}</p></div><button class="btn btn-soft" data-action="export">${icon('download')} Esporta CSV</button></div>

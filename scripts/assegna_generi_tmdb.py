@@ -2,8 +2,8 @@
 """Assegna i generi ai film con l'aiuto di TMDB: lui SUGGERISCE, tu controlli e confermi.
 
 Cosa fa
-  * Legge i JSON in data/ e trova i FILM (extra, interviste, serie TV e anime esclusi:
-    stessa logica di app.js, blocco CLASSIFICAZIONE).
+  * Legge i JSON in data/ e trova i FILM, compresi i lungometraggi anime e cartoni;
+    esclude episodi di serie anime/cartoni, serie TV, extra e interviste.
   * Per ogni film cerca su TMDB in italiano e mostra titolo trovato, anno, voto e regista.
     L'abbinamento viene segnalato come sicuro o da verificare; i generi suggeriti sono
     evidenziati nella griglia delle categorie.
@@ -92,9 +92,16 @@ def normalizza(testo):
 
 
 def categoria(percorso):
+    parti = parti_percorso(percorso)
+    radice = normalizza(parti[0]) if parti else ""
+    if radice in ("anime", "cartoni animati"):
+        tipo = classifica_animazione(percorso)
+        if tipo == "serie":
+            return "Serie anime" if radice == "anime" else "Serie cartoni"
+        if tipo == "film":
+            return "Film"
+        return "Animazione da verificare"
     s = normalizza(percorso)
-    if re.search(r"\b(anime|animazione|cartoni|naruto|one piece|bleach)\b", s):
-        return "Anime e cartoni"
     if re.search(r"\b(serie tv|serie|series|stagione|season)\b", s) or re.search(r"\bs\d{1,2}e\d{1,3}\b", percorso, re.I):
         return "Serie TV"
     if re.search(r"\b(documentari|documentary|documentario|documentaries)\b", s):
@@ -103,12 +110,18 @@ def categoria(percorso):
         return "Film"
     return "Altro"
 
-
 EXTRA_DIR = re.compile(r"^(extras?|extra features?|bonus( features| disc| extra)?|special features?|featurettes?|deleted scenes?|scene eliminate|behind the scenes|making of|interviste?|interviews?|contenuti speciali|contenuti extra|extra (contenuti|speciali)|trailers?|backstage|inediti|speciali)( \d+)?$")
-EXTRA_FILE = re.compile(r"\b(trailers?|sample|intervist[ae]|interviews?|featurettes?|making of|behind the scenes|deleted scenes?|scene eliminate|backstage)\b")
-EPISODIO = re.compile(r"\bs\d{1,3}e\d{1,3}\b|\b\d{1,2}x\d{2,3}\b|\bs\d{1,3}\b|\bstagione\b|\bseason\b", re.I)
-RE_ANNO = r"(?:^|[^0-9])(19[0-9]{2}|20[0-2][0-9])(?=$|[^0-9])"
-
+EXTRA_FILE = re.compile(r"\b(trailers?|sample|intervist[ae]|interviews?|featurettes?|making of|behind the scenes|deleted scenes?|scene eliminate|backstage|extras?\s*\d+)\b")
+EPISODIO = re.compile(
+    r"\bs\d{1,3}(?:[ ._-]*e\d{1,3})?\b|\b\d{1,2}x\d{2,3}\b|\b(?:ep|episode|episodio|e)\.?\s*\d{1,4}\b|"
+    r"\bstagione\b|\bseason\b|\bova[ ._-]*0?\d{1,3}(?!\d)", re.I)
+SERIE_ANIMAZIONE_DIR = re.compile(
+    r"\b(?:s\d{1,3}(?:\s*-\s*s?\d{1,3})?|season\s*\d{1,3}|stagione\s*\d{1,3}|"
+    r"serie\s+(?:completa|tv)|episodi|episodes|\d{2,3}\s*-\s*\d{2,3})\b", re.I)
+NUMERO_EPISODIO = re.compile(
+    r"(?:^\s*\d{2,3}(?=$|[\s._-])|\bHNK[ ._-]*\d{2,3}\b|"
+    r"\b\d{2,3}(?=$|[\s._-])|\b[A-Za-z][A-Za-z'-]{1,24}\s+\d{2,3}(?=$|[\s._-]))", re.I)
+RE_ANNO = r"(?:^|[^A-Za-z0-9])(19[0-9]{2}|20[0-2][0-9])(?=$|[^A-Za-z0-9])"
 
 def parti_percorso(percorso):
     parti = [p for p in percorso.replace("/", "\\").split("\\") if p]
@@ -116,6 +129,71 @@ def parti_percorso(percorso):
         parti.pop(0)
     return parti
 
+
+def classifica_animazione(percorso):
+    """Restituisce 'serie', 'film' o 'verifica'; mai presume che l'ambiguo sia un film."""
+    parti = parti_percorso(percorso)
+    if len(parti) < 2:
+        return "verifica"
+    radice = normalizza(parti[0])
+    if radice not in ("anime", "cartoni animati"):
+        return "non_animazione"
+
+    # Eccezioni verificate: non sono lungometraggi da inviare alla coda TMDB Film.
+    testo_percorso = normalizza(percorso)
+    if "she and her cat" in testo_percorso and "everything flows" in testo_percorso:
+        return "serie"
+    if "time bokan" in testo_percorso and re.search(r"\boav\s*[12]\b", testo_percorso, re.I):
+        return "serie"
+    if "lupin iii" in testo_percorso and "pilot" in testo_percorso:
+        return "verifica"
+    if "boruto" in testo_percorso and "naruto the movie special" in testo_percorso:
+        return "verifica"
+
+    cartelle, nome = parti[1:-1], parti[-1]
+    nome_senza_estensione = re.sub(r"\.[^.]+$", "", nome)
+    cartella_film = any(normalizza(p) in {"film", "films", "movie", "movies"} for p in cartelle)
+    cartella_stagionale = any(SERIE_ANIMAZIONE_DIR.search(p) for p in cartelle)
+    cartella_mista_film = any(
+        SERIE_ANIMAZIONE_DIR.search(p) and re.search(r"\b(films?|movies?)\b", p, re.I)
+        for p in cartelle
+    )
+
+    # Una cartella chiamata esplicitamente Film/Movies identifica il lungometraggio.
+    if cartella_film:
+        return "film"
+
+    # Marcatori episodici non ambigui: Sxx, SxxExx, 22x14, E01, EP01, OVA01.
+    episodio_chiaro = bool(EPISODIO.search(nome_senza_estensione)) or bool(
+        re.search(r"\bpart[ ._-]*\d{1,2}\b", nome_senza_estensione, re.I)
+    )
+    if episodio_chiaro:
+        return "serie"
+
+    # La parola Film/Movie nel nome del file identifica il lungometraggio.
+    nome_esplicito_film = bool(re.search(r"\b(film|movie)\b", nome_senza_estensione, re.I))
+    if nome_esplicito_film:
+        return "film"
+
+    # Nelle cartelle miste (es. S01-S04 + MOVIE), un file con anno è il film.
+    if cartella_mista_film and primo_anno(nome_senza_estensione):
+        return "film"
+
+    # Una cartella di stagione/raccolta episodi identifica una serie anche se il
+    # singolo file non riporta un numero riconoscibile.
+    if cartella_stagionale:
+        return "serie"
+
+    # Numerazioni frequenti: 01 Titolo, Titolo 01, Captain Tsubasa J 01, HNK 150.
+    if NUMERO_EPISODIO.search(nome_senza_estensione):
+        return "serie"
+
+    # Eccezione prudente: file direttamente nella radice ANIME/CARTONI con anno.
+    # I casi annidati senza prove restano da verificare e non arrivano a TMDB.
+    if len(parti) == 2 and primo_anno(nome_senza_estensione):
+        return "film"
+
+    return "verifica"
 
 def primo_anno(testo):
     anni = [int(m.group(1)) for m in re.finditer(RE_ANNO, testo)]
@@ -607,6 +685,10 @@ def scrivi_json(percorso, dati):
 def carica_film(solo_disco):
     """Lista di film: {key, nome, percorso, disco, dim}."""
     film = []
+    dati_tv = leggi_json(DATA / "tv_metadata.json", {})
+    schede_tv = dati_tv.get("files", {}) if isinstance(dati_tv, dict) else {}
+    if not isinstance(schede_tv, dict):
+        schede_tv = {}
     for p in sorted(DATA.glob("*.json")):
         if p.name in ESCLUSI:
             continue
@@ -618,6 +700,9 @@ def carica_film(solo_disco):
         for f in dati["catalogo_video"]:
             nome, perc = str(f.get("nome", "")), str(f.get("percorso_completo", ""))
             parti = parti_percorso(perc)
+            chiave = f"{p.stem}::{perc}"
+            if schede_tv.get(chiave, {}).get("kind") == "tv":
+                continue
             if nome and perc and e_film(perc, nome, parti):
                 # Il campo "nome" del catalogo può essere già abbreviato/alterato
                 # (es. "94 min (2006)"). Il basename del percorso completo conserva
@@ -626,7 +711,7 @@ def carica_film(solo_disco):
                 titolo_file = titolo_e_anno(nome_file)
                 titolo_catalogo = titolo_e_anno(nome)
                 titolo = titolo_file if titolo_file and len(normalizza(titolo_file)) >= 2 else titolo_catalogo
-                film.append({"key": f"{p.stem}::{perc}", "nome": nome, "percorso": perc, "disco": p.stem,
+                film.append({"key": chiave, "nome": nome, "percorso": perc, "disco": p.stem,
                              "dim": str(f.get("dimensione", "")), "titolo": titolo})
     return film
 
